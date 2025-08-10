@@ -1,9 +1,7 @@
+
 import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { supabase } from '@/lib/supabase';
-import { Bell } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { databaseService } from '@/lib/database';
 
 export const Dashboard: React.FC = () => {
   const [products, setProducts] = useState<any[]>([]);
@@ -14,12 +12,9 @@ export const Dashboard: React.FC = () => {
     bakeryItems: 0,
     totalValue: 0,
     restaurantValue: 0,
-    bakeryValue: 0
+    bakeryValue: 0,
   });
   const [loading, setLoading] = useState(true);
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const navigate = useNavigate();
 
   useEffect(() => {
     loadData();
@@ -33,40 +28,45 @@ export const Dashboard: React.FC = () => {
         .select(`
           *,
           locations (
-            location
+            type
           )
         `);
 
       if (error) throw error;
 
-      // Defensive mapping for locationName
-      const mappedProducts = (data || []).map((p: any) => ({
+      const mappedProducts = (data ?? []).map((p: any) => ({
         ...p,
         quantity: Number(p.quantity),
         min_quantity: Number(p.min_quantity),
-        locationName: p.locations?.location
-          ? String(p.locations.location).trim().toLowerCase()
-          : (p.location || '').toLowerCase(),
+        price: Number(p.price),
+        locationType: (p.locations?.type ?? '').trim().toLowerCase(),
       }));
 
-      const restaurantProducts = mappedProducts.filter(
-        p => p.locationName === 'restaurant'
+      const restaurantProducts = mappedProducts.filter(p =>
+        p.locationType === 'restaurant'
       );
-      const bakeryProducts = mappedProducts.filter(
-        p => p.locationName === 'bakery'
+
+      const bakeryProducts = mappedProducts.filter(p =>
+        p.locationType === 'bakery'
       );
+
       const lowStock = mappedProducts.filter(
         p => p.quantity <= p.min_quantity
       );
 
       const totalValue = mappedProducts.reduce(
-        (sum, p) => sum + ((Number(p.price) || 0) * (Number(p.quantity) || 0)), 0
+        (sum, p) => sum + (p.price * p.quantity),
+        0
       );
+
       const restaurantValue = restaurantProducts.reduce(
-        (sum, p) => sum + ((Number(p.price) || 0) * (Number(p.quantity) || 0)), 0
+        (sum, p) => sum + (p.price * p.quantity),
+        0
       );
+
       const bakeryValue = bakeryProducts.reduce(
-        (sum, p) => sum + ((Number(p.price) || 0) * (Number(p.quantity) || 0)), 0
+        (sum, p) => sum + (p.price * p.quantity),
+        0
       );
 
       setProducts(mappedProducts);
@@ -79,13 +79,8 @@ export const Dashboard: React.FC = () => {
         restaurantValue,
         bakeryValue,
       });
-
-      // Fetch unread notification count
-      if (currentUser?.id) {
-        const count = await databaseService.getUnreadNotificationCount(currentUser.id);
-        setUnreadCount(count);
-      }
     } catch (error) {
+      console.error('Error loading data:', error);
       setProducts([]);
       setStats({
         totalProducts: 0,
@@ -94,7 +89,7 @@ export const Dashboard: React.FC = () => {
         bakeryItems: 0,
         totalValue: 0,
         restaurantValue: 0,
-        bakeryValue: 0
+        bakeryValue: 0,
       });
     } finally {
       setLoading(false);
@@ -113,19 +108,8 @@ export const Dashboard: React.FC = () => {
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
-        <button
-          className="relative ml-4"
-          onClick={() => navigate('/notifications')}
-          aria-label="Notifications"
-        >
-          <Bell className="h-7 w-7 text-blue-600" />
-          {unreadCount > 0 && (
-            <span className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full px-2 py-0.5 text-xs font-bold">
-              {unreadCount}
-            </span>
-          )}
-        </button>
       </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <Card>
           <CardHeader>
@@ -135,6 +119,7 @@ export const Dashboard: React.FC = () => {
             <div className="text-2xl font-bold">{stats.totalProducts}</div>
           </CardContent>
         </Card>
+
         <Card>
           <CardHeader>
             <CardTitle>Low Stock Items</CardTitle>
@@ -143,6 +128,7 @@ export const Dashboard: React.FC = () => {
             <div className="text-2xl font-bold">{stats.lowStockItems}</div>
           </CardContent>
         </Card>
+
         <Card>
           <CardHeader>
             <CardTitle>Restaurant Items</CardTitle>
@@ -151,6 +137,7 @@ export const Dashboard: React.FC = () => {
             <div className="text-2xl font-bold">{stats.restaurantItems}</div>
           </CardContent>
         </Card>
+
         <Card>
           <CardHeader>
             <CardTitle>Bakery Items</CardTitle>
@@ -160,31 +147,14 @@ export const Dashboard: React.FC = () => {
           </CardContent>
         </Card>
       </div>
-      {/* Show all products with quantity and last editor */}
+
       <div className="mt-8">
-        <h2 className="text-lg font-bold mb-4">All Products</h2>
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <thead>
-              <tr>
-                <th className="text-left py-2 px-3">Name</th>
-                <th className="text-left py-2 px-3">Quantity</th>
-                <th className="text-left py-2 px-3">Last Edited By</th>
-                <th className="text-left py-2 px-3">Location</th>
-              </tr>
-            </thead>
-            <tbody>
-              {products.map(p => (
-                <tr key={p.id}>
-                  <td className="py-2 px-3">{p.name}</td>
-                  <td className="py-2 px-3">{p.quantity}</td>
-                  <td className="py-2 px-3">{p.updated_by || '-'}</td>
-                  <td className="py-2 px-3">{p.locations?.location || p.location || '-'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <h2 className="text-xl font-semibold mb-2">🔍 Debug: Mapped Location Types</h2>
+        <ul className="list-disc pl-6 text-gray-700">
+          {products.map((p, index) => (
+            <li key={index}>{p.locationType || '(empty)'}</li>
+          ))}
+        </ul>
       </div>
     </div>
   );

@@ -7,9 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { databaseService } from '@/lib/database';
-import { storage } from '@/lib/storage';
 import { User } from '@/types';
-import { Send, Users, User as UserIcon, Bell } from 'lucide-react';
+import { Send, Users, Bell } from 'lucide-react';
 
 interface NotificationSenderProps {
   currentUser: User;
@@ -18,16 +17,37 @@ interface NotificationSenderProps {
 export const NotificationSender: React.FC<NotificationSenderProps> = ({ currentUser }) => {
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
-  const [recipient, setRecipient] = useState('all');
   const [priority, setPriority] = useState('normal');
   const [users, setUsers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
-    const allUsers = storage.getUsers();
-    setUsers(allUsers);
+    loadUsers();
   }, []);
+
+  const loadUsers = async () => {
+    try {
+      const allUsers = await databaseService.getUsers();
+      // Filter out users without valid IDs and ensure they exist in the database
+      const validUsers = allUsers.filter(user => 
+        user && 
+        user.id && 
+        user.id.trim() !== '' && 
+        user.email &&
+        user.email.trim() !== ''
+      );
+      console.log('Loaded valid users:', validUsers);
+      setUsers(validUsers);
+    } catch (error) {
+      console.error('Failed to load users:', error);
+      toast({
+        title: 'Error',
+        description: 'Failed to load users',
+        variant: 'destructive'
+      });
+    }
+  };
 
   const handleSendNotification = async () => {
     if (!title.trim() || !message.trim()) {
@@ -39,17 +59,28 @@ export const NotificationSender: React.FC<NotificationSenderProps> = ({ currentU
       return;
     }
 
+    if (users.length === 0) {
+      toast({
+        title: 'Error',
+        description: 'No valid users found to send notifications to',
+        variant: 'destructive'
+      });
+      return;
+    }
+
     setIsLoading(true);
     let successCount = 0;
-    let totalCount = 0;
+    const totalCount = users.length;
 
     try {
-      const targetUsers = recipient === 'all' ? users : users.filter(u => u.id === recipient);
-      totalCount = targetUsers.length;
+      for (const user of users) {
+        if (!user.id || user.id.trim() === '') {
+          console.warn('Skipping user with invalid ID:', user);
+          continue;
+        }
 
-      for (const user of targetUsers) {
         const notification = {
-          id: `notif_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          id: crypto.randomUUID(),
           user_id: user.id,
           title: title.trim(),
           message: message.trim(),
@@ -57,24 +88,35 @@ export const NotificationSender: React.FC<NotificationSenderProps> = ({ currentU
           type: 'admin',
           created_at: new Date().toISOString(),
           sender_id: currentUser.id,
-          sender_name: currentUser.name
+          sender_name: currentUser.name || currentUser.email
         };
 
-        const success = await databaseService.saveNotification(notification);
-        if (success) successCount++;
+        try {
+          await databaseService.saveNotification(notification);
+          successCount++;
+          console.log(`Successfully sent notification to user ${user.id}`);
+        } catch (error) {
+          console.error(`Failed to send notification to user ${user.id}:`, error);
+        }
       }
 
-      toast({
-        title: 'Notifications Sent',
-        description: `Successfully sent ${successCount}/${totalCount} notifications`
-      });
-
-      // Reset form
-      setTitle('');
-      setMessage('');
-      setRecipient('all');
-      setPriority('normal');
+      if (successCount > 0) {
+        toast({
+          title: 'Notifications Sent',
+          description: `Successfully sent ${successCount}/${totalCount} notifications to all users`
+        });
+        setTitle('');
+        setMessage('');
+        setPriority('normal');
+      } else {
+        toast({
+          title: 'Error',
+          description: 'Failed to send any notifications. Please check the logs.',
+          variant: 'destructive'
+        });
+      }
     } catch (error) {
+      console.error('Error sending notifications:', error);
       toast({
         title: 'Error',
         description: 'Failed to send notifications',
@@ -98,7 +140,7 @@ export const NotificationSender: React.FC<NotificationSenderProps> = ({ currentU
       <CardHeader>
         <CardTitle className="flex items-center space-x-2">
           <Bell className="h-5 w-5" />
-          <span>Send Notification</span>
+          <span>Send Notification to All Users</span>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -121,44 +163,24 @@ export const NotificationSender: React.FC<NotificationSenderProps> = ({ currentU
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="text-sm font-medium mb-2 block">Recipient</label>
-            <Select value={recipient} onValueChange={setRecipient}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">
-                  <div className="flex items-center space-x-2">
-                    <Users className="h-4 w-4" />
-                    <span>All Users ({users.length})</span>
-                  </div>
-                </SelectItem>
-                {users.map(user => (
-                  <SelectItem key={user.id} value={user.id}>
-                    <div className="flex items-center space-x-2">
-                      <UserIcon className="h-4 w-4" />
-                      <span>{user.name}</span>
-                    </div>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+        <div>
+          <label className="text-sm font-medium mb-2 block">Priority</label>
+          <Select value={priority} onValueChange={setPriority}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="normal">Normal</SelectItem>
+              <SelectItem value="medium">Medium</SelectItem>
+              <SelectItem value="high">High</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
 
-          <div>
-            <label className="text-sm font-medium mb-2 block">Priority</label>
-            <Select value={priority} onValueChange={setPriority}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="normal">Normal</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-              </SelectContent>
-            </Select>
+        <div className="bg-muted p-3 rounded-lg">
+          <div className="flex items-center space-x-2 text-sm">
+            <Users className="h-4 w-4" />
+            <span>Will send to {users.length} valid users in the database</span>
           </div>
         </div>
 
@@ -169,11 +191,11 @@ export const NotificationSender: React.FC<NotificationSenderProps> = ({ currentU
           </div>
           <Button 
             onClick={handleSendNotification}
-            disabled={isLoading || !title.trim() || !message.trim()}
+            disabled={isLoading || !title.trim() || !message.trim() || users.length === 0}
             className="flex items-center space-x-2"
           >
             <Send className="h-4 w-4" />
-            <span>{isLoading ? 'Sending...' : 'Send Notification'}</span>
+            <span>{isLoading ? 'Sending...' : 'Send to All Users'}</span>
           </Button>
         </div>
       </CardContent>
